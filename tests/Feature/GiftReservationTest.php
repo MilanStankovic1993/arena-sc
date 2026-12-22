@@ -69,7 +69,9 @@ class GiftReservationTest extends TestCase
         $this->assertSame(0.0, (float) $item->unit_price);
         $this->assertSame(0.0, (float) $item->line_total);
         $this->assertFalse(app(ReservationAvailabilityService::class)->isAvailable($record->court, $record->starts_at, $record->ends_at));
-        Livewire::test(ManageReservations::class)->filterTable('is_gift', 'yes')->assertSee('Rezervisana · Poklon');
+        $page = Livewire::test(ManageReservations::class)->filterTable('is_gift', 'yes');
+        $page->call('toggleReservationGroup', $page->instance()->getTableRecords()->first()->id)
+            ->assertSee('Rezervisana · Poklon');
         $record->update(['total_price' => 10000, 'court_price' => 10000]);
         $this->assertSame(0.0, (float) $record->fresh()->total_price);
         $item->update(['unit_price' => 400, 'line_total' => 800]);

@@ -147,8 +147,10 @@ class ReservationHistoryTest extends TestCase
         $this->assertSame(0, $snapshot['total']);
         $this->assertSame(0.0, $snapshot['futureValue']);
         Livewire::test(OperationsOverview::class)->assertDontSee('4.321 RSD');
-        Livewire::test(ManageReservations::class)->assertCanNotSeeTableRecords([$record])
-            ->filterTable('record_state', 'deleted')->assertCanSeeTableRecords([$record])->assertSee('0,00 RSD');
+        $page = Livewire::test(ManageReservations::class)->assertCanNotSeeTableRecords([$record])->filterTable('record_state', 'deleted');
+        $page->assertSee('0,00 RSD')
+            ->call('toggleReservationGroup', $page->instance()->getTableRecords()->first()->id)
+            ->assertCanSeeTableRecords([$record]);
         Livewire::test(ManageReservations::class)->filterTable('record_state', 'deleted')
             ->callAction(TestAction::make('restore')->table($record))->assertHasNoActionErrors();
         $this->assertSame(4321.0, app(AdminAnalyticsService::class)->periodSnapshot(['preset' => 'all'])['futureValue']);

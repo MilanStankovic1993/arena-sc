@@ -29,25 +29,39 @@ class ReservationListService
 
     public function keyExpression(): string
     {
-        $name = "LOWER(TRIM(COALESCE(reservations.guest_name, '')))";
-        $phone = $this->phoneExpression();
-        $user = $this->concat(["'user:'", 'reservations.user_id']);
-        $guestPhone = $this->concat(["'guest:'", $name, "'|phone:'", $phone]);
-        $guestEmail = $this->concat(["'guest:'", $name, "'|email:'", 'LOWER(TRIM(reservations.guest_email))']);
-        $guestName = $this->concat(["'guest:'", $name, "'|no-contact'"]);
         $anonymous = $this->concat(["'anonymous:'", 'reservations.id']);
+        $key = "COALESCE(reservations.customer_group_key, {$anonymous})";
 
-        $key = "CASE WHEN reservations.user_id IS NOT NULL THEN {$user} WHEN {$phone} <> '' THEN {$guestPhone} WHEN TRIM(COALESCE(reservations.guest_email, '')) <> '' THEN {$guestEmail} WHEN {$name} <> '' THEN {$guestName} ELSE {$anonymous} END";
+        return DB::getDriverName() === 'sqlite' ? "({$key}) COLLATE BINARY" : $key;
+    }
 
-        // Use the same exact string comparison in SQL and in the PHP group lookup.
-        return DB::getDriverName() === 'sqlite' ? "({$key}) COLLATE BINARY" : "CAST({$key} AS BINARY)";
+    public function scopeToGroups(Builder $query, array $keys): Builder
+    {
+        $anonymous = [];
+        $named = [];
+        foreach ($keys as $key) {
+            if (str_starts_with($key, 'anonymous:')) {
+                $anonymous[] = (int) substr($key, strlen('anonymous:'));
+            } else {
+                $named[] = $key;
+            }
+        }
+
+        return $query->where(function (Builder $query) use ($named, $anonymous): void {
+            $query->whereIn('reservations.customer_group_key', $named);
+            if ($anonymous !== []) {
+                $query->orWhere(fn (Builder $query): Builder => $query
+                    ->whereNull('reservations.customer_group_key')
+                    ->whereIntegerInRaw('reservations.id', $anonymous));
+            }
+        });
     }
 
     public function query(Builder $query): Builder
     {
         return $query->select('reservations.*')
             ->selectRaw($this->keyExpression().' as reservation_customer_group')
-            ->with(['user', 'sport', 'court']);
+            ->with('user');
     }
 
     public function search(Builder $query, string $search): Builder
@@ -69,25 +83,34 @@ class ReservationListService
 
     public function paginateGroups(Builder $query, int $perPage, int $page, string $pageName): LengthAwarePaginator
     {
-        $key = $this->keyExpression();
         $asOf = now();
-        $groups = (clone $query)->reorder()->setEagerLoads([])->select([])
-            ->selectRaw("{$key} as customer_key, MIN(".$this->nameExpression().') as customer_name, COUNT(*) as reservation_count')
+        $aggregates = (clone $query)->reorder()->setEagerLoads([])->select([]);
+        $total = (int) (clone $aggregates)->toBase()->selectRaw('COUNT(DISTINCT reservations.customer_group_key) + COUNT(CASE WHEN reservations.customer_group_key IS NULL THEN 1 END) as group_count')->first()->group_count;
+        $anonymous = $this->concat(["'anonymous:'", 'MIN(reservations.id)']);
+        $groups = $aggregates
+            ->selectRaw("COALESCE(reservations.customer_group_key, {$anonymous}) as customer_key, MIN(reservations.id) as representative_id, MIN(".$this->nameExpression().') as customer_name, COUNT(*) as reservation_count')
             ->selectRaw("COALESCE(SUM(CASE WHEN reservations.deleted_at IS NULL AND reservations.is_gift = 0 AND reservations.status = 'reserved' AND reservations.total_price > 0 AND reservations.ends_at <= ? THEN reservations.total_price ELSE 0 END), 0) as completed_revenue", [$asOf])
             ->selectRaw("COALESCE(SUM(CASE WHEN reservations.deleted_at IS NULL AND reservations.is_gift = 0 AND reservations.status = 'reserved' AND reservations.total_price > 0 AND reservations.starts_at >= ? THEN reservations.total_price ELSE 0 END), 0) as future_value", [$asOf])
-            ->groupByRaw($key)->toBase();
-        $total = DB::query()->fromSub(clone $groups, 'customer_groups')->count();
+            ->groupBy('reservations.customer_group_key')
+            ->groupByRaw('CASE WHEN reservations.customer_group_key IS NULL THEN reservations.id END')->toBase();
         $selectedGroups = DB::query()->fromSub(clone $groups, 'customer_groups')->orderByDesc('reservation_count')->orderByRaw('LOWER(customer_name)')->orderBy('customer_key')
             ->forPage($page, $perPage)->get()->keyBy('customer_key');
-        $groupRanks = $selectedGroups->keys()->flip();
-        $records = (clone $query)->whereIn(DB::raw($key), $selectedGroups->keys())->get()
-            ->sortBy(fn (Reservation $record): int => $groupRanks[$record->reservation_customer_group])->values();
-        foreach ($records as $record) {
-            $record->setAttribute('customer_group_count', (int) $selectedGroups[$record->reservation_customer_group]->reservation_count);
-            $record->setAttribute('customer_group_name', $selectedGroups[$record->reservation_customer_group]->customer_name);
-            $record->setAttribute('customer_group_completed_revenue', (float) $selectedGroups[$record->reservation_customer_group]->completed_revenue);
-            $record->setAttribute('customer_group_future_value', (float) $selectedGroups[$record->reservation_customer_group]->future_value);
-        }
+        $representatives = Reservation::withTrashed()->with('user')
+            ->findMany($selectedGroups->pluck('representative_id'))->keyBy('id');
+        $records = $selectedGroups->map(function ($group) use ($representatives): ?Reservation {
+            $record = $representatives->get($group->representative_id);
+            if (! $record) {
+                return null;
+            }
+
+            return $record->forceFill([
+                'reservation_customer_group' => $group->customer_key,
+                'customer_group_count' => (int) $group->reservation_count,
+                'customer_group_name' => $group->customer_name,
+                'customer_group_completed_revenue' => (float) $group->completed_revenue,
+                'customer_group_future_value' => (float) $group->future_value,
+            ]);
+        })->filter()->values();
 
         return new class($records, $total, $perPage, $page, ['pageName' => $pageName]) extends LengthAwarePaginator
         {

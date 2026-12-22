@@ -56,7 +56,7 @@ class ReservationListGroupingTest extends TestCase
         $page = Livewire::test(ManageReservations::class)->searchTable('luka');
         $records = $page->instance()->getTableRecords();
         $this->assertSame(3, $records->total());
-        $this->assertCount(22, $records->items());
+        $this->assertCount(3, $records->items());
         $this->assertCount(3, $records->getCollection()->groupBy('reservation_customer_group'));
         $this->assertSame(20, $records->getCollection()->max('customer_group_count'));
         $this->assertTrue($page->instance()->getTable()->areGroupsCollapsedByDefault());
@@ -75,8 +75,8 @@ class ReservationListGroupingTest extends TestCase
         $byId = $records->getCollection()->keyBy('id');
 
         $this->assertSame(2, $records->total());
-        $this->assertCount(3, $byId);
-        $this->assertSame($byId[$first->id]->reservation_customer_group, $byId[$sameGuest->id]->reservation_customer_group);
+        $this->assertCount(2, $byId);
+        $this->assertCount(2, Reservation::where('customer_group_key', $sameGuest->fresh()->customer_group_key)->get());
         $this->assertNotSame($byId[$first->id]->reservation_customer_group, $byId[$differentGuest->id]->reservation_customer_group);
         $this->assertSame(2, $byId[$first->id]->customer_group_count);
         $this->assertSame(1, $byId[$differentGuest->id]->customer_group_count);
@@ -84,8 +84,9 @@ class ReservationListGroupingTest extends TestCase
 
     public function test_pagination_counts_people_and_never_splits_a_person_across_pages(): void
     {
-        for ($i = 0; $i < 20; $i++) {
-            $this->booking(['guest_name' => 'Z Luka']);
+        $largeGroup = collect();
+        for ($i = 0; $i < 27; $i++) {
+            $largeGroup->push($this->booking(['guest_name' => 'Z Luka']));
         }
         for ($i = 0; $i < 13; $i++) {
             $this->booking(['guest_name' => 'A Gost '.$i]);
@@ -96,15 +97,46 @@ class ReservationListGroupingTest extends TestCase
         $this->assertSame(10, $first->perPage());
         $this->assertSame(10, $first->lastItem());
         $this->assertCount(10, $first->getCollection()->groupBy('reservation_customer_group'));
-        $this->assertCount(20, $first->getCollection()->where('guest_name', 'Z Luka'));
+        $this->assertSame(27, $first->first()->customer_group_count);
         $this->assertSame('Z Luka', $first->first()->guest_name);
         $this->assertSame('A Gost 0', $first->getCollection()->unique('reservation_customer_group')->values()[1]->guest_name);
         $this->assertLessThan(strpos($page->html(), 'A Gost 0 ·'), strpos($page->html(), 'Z Luka ·'));
+        $groupId = $first->first()->id;
+        $page->assertCanNotSeeTableRecords($largeGroup)
+            ->call('toggleReservationGroup', $groupId);
+        $opened = $page->instance()->getOpenGroupReservations($page->instance()->getTableRecords()->getCollection());
+        $this->assertSame(27, $opened->total());
+        $this->assertCount(25, $opened->items());
+        $page->assertCanSeeTableRecords($opened->items());
+        $this->assertEqualsCanonicalizing(
+            $largeGroup->map(fn (Reservation $record): string => (string) $record->id)->all(),
+            $page->instance()->getSelectableRecordKeysForGroups($groupId),
+        );
+
+        $page->call('changeReservationGroupPage', 2);
+        $last = $page->instance()->getOpenGroupReservations($page->instance()->getTableRecords()->getCollection());
+        $this->assertCount(2, $last->items());
+        $page->assertCanSeeTableRecords($last->items())->assertCanNotSeeTableRecords($opened->items());
+
         $page->call('gotoPage', 2);
         $second = $page->instance()->getTableRecords();
+        $this->assertNull($page->instance()->getOpenGroupReservations($second->getCollection()));
         $this->assertCount(4, $second->items());
         $this->assertCount(0, $second->getCollection()->where('guest_name', 'Z Luka'));
         $this->assertSame(14, $second->lastItem());
+    }
+
+    public function test_unnamed_guests_are_kept_separate_and_each_group_opens_its_own_reservation(): void
+    {
+        $first = $this->booking(['guest_name' => null, 'guest_phone' => null]);
+        $second = $this->booking(['guest_name' => null, 'guest_phone' => null]);
+        $page = Livewire::test(ManageReservations::class);
+        $this->assertSame(2, $page->instance()->getTableRecords()->total());
+
+        $page->call('toggleReservationGroup', $second->id)
+            ->assertCanSeeTableRecords([$second])
+            ->assertCanNotSeeTableRecords([$first]);
+        $this->assertSame([(string) $second->id], $page->instance()->getSelectableRecordKeysForGroups($second->id));
     }
 
     public function test_phone_email_and_filters_work_with_grouping_and_keep_free_cancelled_records_available(): void

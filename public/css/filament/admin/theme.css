@@ -868,15 +868,46 @@
     -webkit-overflow-scrolling: touch;
 }
 
-.reservation-person-groups-table .fi-ta-group-header {
-    position: sticky;
-    left: 0;
-    width: calc(100cqw - 3.5rem);
-    max-width: 100%;
+.reservation-customer-group + .reservation-customer-group {
+    border-top: 1px solid var(--gray-200);
 }
 
-.reservation-person-groups-table .fi-ta-group-header > div {
+.reservation-customer-group-header,
+.reservation-select-page,
+.reservation-group-pagination {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+}
+
+.reservation-customer-group-toggle {
+    display: flex;
+    flex: 1;
     min-width: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    text-align: start;
+    cursor: pointer;
+}
+
+.reservation-customer-group-toggle > span {
+    min-width: 0;
+}
+
+.reservation-group-terms {
+    overflow-x: auto;
+}
+
+.reservation-group-terms th {
+    padding: 0.5rem;
+    white-space: nowrap;
+}
+
+.reservation-group-pagination {
+    flex-wrap: wrap;
+    font-size: 0.875rem;
 }
 
 .reservation-person-groups-table .fi-ta-group-heading {
