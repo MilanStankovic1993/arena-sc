@@ -37,7 +37,10 @@ class ReservationListService
         $guestName = $this->concat(["'guest:'", $name, "'|no-contact'"]);
         $anonymous = $this->concat(["'anonymous:'", 'reservations.id']);
 
-        return "CASE WHEN reservations.user_id IS NOT NULL THEN {$user} WHEN {$phone} <> '' THEN {$guestPhone} WHEN TRIM(COALESCE(reservations.guest_email, '')) <> '' THEN {$guestEmail} WHEN {$name} <> '' THEN {$guestName} ELSE {$anonymous} END";
+        $key = "CASE WHEN reservations.user_id IS NOT NULL THEN {$user} WHEN {$phone} <> '' THEN {$guestPhone} WHEN TRIM(COALESCE(reservations.guest_email, '')) <> '' THEN {$guestEmail} WHEN {$name} <> '' THEN {$guestName} ELSE {$anonymous} END";
+
+        // Use the same exact string comparison in SQL and in the PHP group lookup.
+        return DB::getDriverName() === 'sqlite' ? "({$key}) COLLATE BINARY" : "CAST({$key} AS BINARY)";
     }
 
     public function query(Builder $query): Builder

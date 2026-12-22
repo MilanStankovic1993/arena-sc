@@ -65,6 +65,23 @@ class ReservationListGroupingTest extends TestCase
         $page->assertSee('20 rezervacija u izabranom pregledu')->assertDontSee('Marko Petrovic');
     }
 
+    public function test_guest_group_keys_are_exact_after_name_and_phone_normalization(): void
+    {
+        $first = $this->booking(['guest_name' => 'Stefan Šarić']);
+        $sameGuest = $this->booking(['guest_name' => 'stefan Šarić', 'guest_phone' => '060 123-4567']);
+        $differentGuest = $this->booking(['guest_name' => 'Stefan Saric']);
+
+        $records = Livewire::test(ManageReservations::class)->instance()->getTableRecords();
+        $byId = $records->getCollection()->keyBy('id');
+
+        $this->assertSame(2, $records->total());
+        $this->assertCount(3, $byId);
+        $this->assertSame($byId[$first->id]->reservation_customer_group, $byId[$sameGuest->id]->reservation_customer_group);
+        $this->assertNotSame($byId[$first->id]->reservation_customer_group, $byId[$differentGuest->id]->reservation_customer_group);
+        $this->assertSame(2, $byId[$first->id]->customer_group_count);
+        $this->assertSame(1, $byId[$differentGuest->id]->customer_group_count);
+    }
+
     public function test_pagination_counts_people_and_never_splits_a_person_across_pages(): void
     {
         for ($i = 0; $i < 20; $i++) {
