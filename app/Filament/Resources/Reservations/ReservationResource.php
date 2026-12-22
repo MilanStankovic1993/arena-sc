@@ -219,7 +219,37 @@ class ReservationResource extends Resource
 
         return $table
             ->recordTitleAttribute('id')
-            ->extraAttributes(['class' => 'reservation-person-groups-table'])
+            ->extraAttributes([
+                'class' => 'reservation-person-groups-table',
+                'x-on:click.capture' => <<<'JS'
+                    (() => {
+                        const button = $event.target.closest('.fi-pagination button')
+                        const action = button?.closest('[wire\\:click]')?.getAttribute('wire:click') || ''
+                        const numberedPage = action.match(/^gotoPage\((\d+), 'page'\)$/)
+                        const currentPage = Number($wire.paginators.page || 1)
+                        let targetPage = currentPage
+
+                        if (numberedPage) targetPage = Number(numberedPage[1])
+                        if (/^nextPage\('page'\)$/.test(action)) targetPage++
+                        if (/^previousPage\('page'\)$/.test(action)) targetPage--
+                        if (targetPage === currentPage || targetPage < 1) return
+
+                        const url = new URL(window.location.href)
+                        if (Number(url.searchParams.get('page') || 1) === targetPage) return
+
+                        url.searchParams.set('page', targetPage)
+                        window.history.pushState(window.history.state, '', url)
+                    })()
+                JS,
+                'x-on:popstate.window' => <<<'JS'
+                    (() => {
+                        const targetPage = Number(new URL(window.location.href).searchParams.get('page') || 1)
+                        if (Number.isSafeInteger(targetPage) && targetPage > 0 && targetPage !== Number($wire.paginators.page || 1)) {
+                            $wire.gotoPage(targetPage, 'page')
+                        }
+                    })()
+                JS,
+            ])
             ->modifyQueryUsing(fn (Builder $query): Builder => $list->query($query))
             ->description('Pretraži ime, telefon ili mejl. Klikni na ime da otvoriš termine. Zbirovi važe za izabrani pregled.')
             ->searchPlaceholder('Ime, telefon ili mejl...')

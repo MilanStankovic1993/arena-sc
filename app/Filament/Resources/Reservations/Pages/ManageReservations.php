@@ -23,6 +23,12 @@ class ManageReservations extends ManageRecords
     #[Locked]
     public int $groupPage = 1;
 
+    protected function queryString(): array
+    {
+        // Clicks create history entries immediately. Livewire reconciles the current URL after updates.
+        return ['paginators.page' => ['as' => 'page', 'history' => false]];
+    }
+
     public function toggleReservationGroup(int $id): void
     {
         if ($id !== $this->openGroup && ! $this->getTableRecords()->getCollection()->contains('id', '===', $id)) {
