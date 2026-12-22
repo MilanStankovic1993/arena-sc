@@ -363,6 +363,7 @@ class ReservationResource extends Resource
                             ->send();
                     }),
                 EditAction::make()->modalWidth(Width::Screen)
+                    ->visible(fn (Reservation $record): bool => static::canEdit($record))
                     ->databaseTransaction()
                     ->mutateDataUsing(function (array $data, Reservation $record, $livewire): array {
                         try {

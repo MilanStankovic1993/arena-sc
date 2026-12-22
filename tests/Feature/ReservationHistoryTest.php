@@ -153,7 +153,8 @@ class ReservationHistoryTest extends TestCase
             ->assertCanSeeTableRecords([$record])
             ->assertSee('Vrati rezervaciju')
             ->assertDontSee('Otkazi termin')
-            ->assertDontSee('Pokloni termin');
+            ->assertDontSee('Pokloni termin')
+            ->assertDontSee('Uredi');
         Livewire::test(ManageReservations::class)->filterTable('record_state', 'deleted')
             ->callAction(TestAction::make('restore')->table($record))->assertHasNoActionErrors();
         $this->assertSame(4321.0, app(AdminAnalyticsService::class)->periodSnapshot(['preset' => 'all'])['futureValue']);
