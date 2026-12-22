@@ -3,6 +3,7 @@
 namespace App\Filament\Widgets;
 
 use App\Enums\ReservationStatus;
+use App\Filament\Resources\Reservations\EditReservationSeriesAction;
 use App\Filament\Resources\Reservations\PhoneReservationForm;
 use App\Filament\Resources\Reservations\ReservationResource;
 use App\Models\Court;
@@ -186,6 +187,14 @@ class CalendarReservationsWidget extends CalendarWidget
     public function deleteReservationAction(): Action
     {
         return $this->reservationMutationAction('deleteReservation', true);
+    }
+
+    public function editSeriesAction(): Action
+    {
+        return EditReservationSeriesAction::make('editSeries')
+            ->record(fn (): ?Model => $this->getEventRecord())
+            ->after(fn () => $this->refreshRecords())
+            ->cancelParentActions();
     }
 
     public function rescheduleReservationAction(): Action
@@ -485,6 +494,7 @@ class CalendarReservationsWidget extends CalendarWidget
             ])
             ->extraModalFooterActions([
                 $this->rescheduleReservationAction(),
+                $this->editSeriesAction(),
                 $this->cancelReservationAction(),
                 $this->deleteReservationAction(),
             ]);

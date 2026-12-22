@@ -1,0 +1,143 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Enums\UserRole;
+use App\Filament\Resources\Reservations\Pages\ManageReservations;
+use App\Filament\Widgets\CalendarReservationsWidget;
+use App\Models\Court;
+use App\Models\PricingRule;
+use App\Models\Reservation;
+use App\Models\Sport;
+use App\Models\User;
+use Carbon\CarbonInterface;
+use Filament\Actions\Testing\TestAction;
+use Filament\Facades\Filament;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
+use Livewire\Livewire;
+use Tests\TestCase;
+
+class EditReservationSeriesTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Court $court;
+
+    private string $seriesId;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Mail::fake();
+        $this->travelTo(now()->startOfDay());
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        $this->actingAs(User::factory()->create(['role' => UserRole::SuperAdmin]));
+
+        $sport = Sport::query()->create(['name' => 'Padel', 'slug' => 'padel', 'is_active' => true]);
+        $this->court = Court::query()->create(['name' => 'Padel 1', 'sport_id' => $sport->id, 'is_active' => true]);
+        $this->seriesId = (string) Str::uuid();
+    }
+
+    public function test_table_action_edits_selected_and_later_dates_and_can_reprice_each_term(): void
+    {
+        $earlier = $this->reservation(now()->addDay());
+        $selected = $this->reservation(now()->addDays(3));
+        $gift = $this->reservation(now()->addDays(7));
+        $gift->update(['is_gift' => true]);
+        $later = $this->reservation(now()->addDays(8));
+        $cancelled = $this->reservation(now()->addDays(10), status: 'cancelled');
+        $other = $this->reservation(now()->addDays(6), inSeries: false);
+        $newCourt = Court::query()->create(['name' => 'Padel 2', 'sport_id' => $this->court->sport_id, 'is_active' => true]);
+        PricingRule::query()->create([
+            'name' => 'Večernja cena', 'sport_id' => $newCourt->sport_id, 'start_time' => '17:00',
+            'end_time' => '23:00', 'price_60' => 3000, 'price_90' => 4500, 'price_120' => 6000, 'is_active' => true,
+        ]);
+
+        Livewire::test(ManageReservations::class)
+            ->callAction(TestAction::make('edit_series')->table($selected), data: [
+                'scope' => 'from_selected', 'booking_time' => '19:00', 'duration_minutes' => 90,
+                'court_id' => $newCourt->id, 'reprice' => true,
+            ])
+            ->assertHasNoActionErrors();
+
+        foreach ([$selected, $later] as $original) {
+            $changed = $original->fresh();
+            $this->assertSame($original->starts_at->toDateString(), $changed->starts_at->toDateString());
+            $this->assertSame('19:00', $changed->starts_at->format('H:i'));
+            $this->assertSame('20:30', $changed->ends_at->format('H:i'));
+            $this->assertEquals($newCourt->id, $changed->court_id);
+            $this->assertSame('4500.00', $changed->total_price);
+        }
+
+        $this->assertSame('19:00', $gift->fresh()->starts_at->format('H:i'));
+        $this->assertTrue($gift->fresh()->is_gift);
+        $this->assertSame('0.00', $gift->fresh()->total_price);
+
+        foreach ([$earlier, $cancelled, $other] as $record) {
+            $this->assertSame('18:00', $record->fresh()->starts_at->format('H:i'));
+        }
+    }
+
+    public function test_calendar_action_can_change_all_future_dates_without_repricing(): void
+    {
+        $past = $this->reservation(now()->subDay());
+        $earlier = $this->reservation(now()->addDay());
+        $selected = $this->reservation(now()->addDays(3));
+        $start = $selected->starts_at->toIso8601String();
+        $end = $selected->ends_at->toIso8601String();
+
+        Livewire::test(CalendarReservationsWidget::class)
+            ->call('onEventClickJs', ['tzOffset' => 0, 'event' => [
+                'title' => 'Serija', 'start' => $start, 'end' => $end, 'allDay' => false,
+                'styles' => [], 'classNames' => [], 'resourceIds' => [], 'display' => 'auto',
+                'extendedProps' => ['model' => Reservation::class, 'key' => $selected->id],
+            ], 'view' => ['type' => 'listWeek', 'title' => 'Test', 'currentStart' => $start,
+                'currentEnd' => $end, 'activeStart' => $start, 'activeEnd' => $end]])
+            ->assertActionMounted('view')
+            ->call('mountAction', 'editSeries')
+            ->assertActionMounted('editSeries')
+            ->fillForm(['scope' => 'all_future', 'booking_time' => '18:30', 'reprice' => false])
+            ->callMountedAction()
+            ->assertHasNoActionErrors()
+            ->assertDispatched('calendar--refresh');
+
+        foreach ([$earlier, $selected] as $record) {
+            $this->assertSame('18:30', $record->fresh()->starts_at->format('H:i'));
+            $this->assertSame('2500.00', $record->fresh()->total_price);
+        }
+
+        $this->assertSame('18:00', $past->fresh()->starts_at->format('H:i'));
+    }
+
+    public function test_conflict_on_one_date_rolls_back_the_whole_series_edit(): void
+    {
+        $first = $this->reservation(now()->addDay());
+        $second = $this->reservation(now()->addDays(3));
+        $this->reservation(now()->addDays(3)->setTime(19, 30), inSeries: false);
+
+        Livewire::test(ManageReservations::class)
+            ->callAction(TestAction::make('edit_series')->table($first), data: [
+                'scope' => 'all_future', 'booking_time' => '19:30', 'reprice' => false,
+            ])
+            ->assertHasActionErrors(['booking_time']);
+
+        $this->assertSame('18:00', $first->fresh()->starts_at->format('H:i'));
+        $this->assertSame('18:00', $second->fresh()->starts_at->format('H:i'));
+    }
+
+    private function reservation(CarbonInterface $date, bool $inSeries = true, string $status = 'reserved'): Reservation
+    {
+        $start = $date->hour === 0 ? $date->copy()->setTime(18, 0) : $date;
+
+        return Reservation::query()->create([
+            'sport_id' => $this->court->sport_id, 'court_id' => $this->court->id,
+            'guest_name' => 'Rezervacija', 'status' => $status,
+            'starts_at' => $start, 'ends_at' => $start->copy()->addHour(), 'duration_minutes' => 60,
+            'court_price' => 2500, 'equipment_price' => 0, 'total_price' => 2500,
+            'series_id' => $inSeries ? $this->seriesId : null,
+        ]);
+    }
+}

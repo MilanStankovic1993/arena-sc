@@ -7,6 +7,8 @@ use App\Mail\ReservationSeriesMail;
 use App\Models\Court;
 use App\Models\Reservation;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -172,6 +174,99 @@ class AdminReservationService
 
             return $reservations->first();
         });
+    }
+
+    private function remainingSeries(Reservation $reservation, string $scope): Builder
+    {
+        return Reservation::query()
+            ->whereNotNull('series_id')
+            ->where('series_id', $reservation->series_id)
+            ->where('status', ReservationStatus::Reserved->value)
+            ->where('starts_at', '>', now())
+            ->when($scope === 'from_selected', fn (Builder $query) => $query->where('starts_at', '>=', $reservation->starts_at));
+    }
+
+    public function updateSeriesSchedule(Reservation $reservation, array $data): int
+    {
+        $data = Validator::make($data, [
+            'scope' => ['required', 'in:from_selected,all_future'],
+            'court_id' => ['nullable', 'integer', 'min:1'],
+            'booking_time' => ['nullable', 'date_format:H:i', 'regex:/:(00|30)$/'],
+            'duration_minutes' => ['nullable', 'in:60,90,120'],
+            'reprice' => ['sometimes', 'boolean'],
+        ])->validate();
+
+        if (empty($data['court_id']) && empty($data['booking_time']) && empty($data['duration_minutes'])) {
+            throw ValidationException::withMessages(['booking_time' => 'Izaberite novo vreme, trajanje ili teren.']);
+        }
+
+        $records = $this->remainingSeries($reservation, $data['scope']);
+        $courtIds = (clone $records)->distinct()->pluck('court_id')
+            ->merge(array_filter([$data['court_id'] ?? null]))->unique()->values();
+
+        return DB::transaction(function () use ($data, $records, $courtIds): int {
+            $courts = Court::query()->whereKey($courtIds->all())->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $reservations = $records->orderBy('starts_at')->orderBy('id')->lockForUpdate()->get();
+            if ($reservations->isEmpty()) {
+                throw ValidationException::withMessages(['scope' => 'U izabranom delu serije nema predstojećih rezervisanih termina.']);
+            }
+
+            $availability = app(ReservationAvailabilityService::class);
+            $schedule = app(ReservationScheduleService::class);
+            $pricing = app(ReservationPricingService::class);
+            $count = 0;
+            foreach ($reservations as $record) {
+                $court = $courts->get($data['court_id'] ?? $record->court_id);
+                if (! $courts->has($record->court_id) || ! $court || ! $court->is_active
+                    || (int) $court->sport_id !== (int) $record->sport_id || ! $court->sport?->is_active) {
+                    throw ValidationException::withMessages(['court_id' => 'Izaberite aktivan teren istog sporta za sve termine.']);
+                }
+
+                $duration = (int) ($data['duration_minutes'] ?? $record->duration_minutes);
+                $start = $record->starts_at->copy()->setTimeFromTimeString($data['booking_time'] ?? $record->starts_at->format('H:i:s'));
+                $end = $start->copy()->addMinutes($duration);
+                if ((int) $record->court_id === (int) $court->id && $record->starts_at->eq($start) && $record->ends_at->eq($end)) {
+                    continue;
+                }
+
+                $slot = $start->format('d.m.Y. H:i');
+                if ($record->starts_at->lte(now()) || $start->lte(now()) || ! $schedule->isWithinOperatingHours($start, $end)) {
+                    throw ValidationException::withMessages(['booking_time' => "Termin {$slot} mora biti u budućnosti i u radnom vremenu. Serija nije izmenjena."]);
+                }
+                if (! $availability->isAvailable($court, $start, $end, $record->id)) {
+                    throw ValidationException::withMessages(['booking_time' => "Termin {$slot} na terenu {$court->name} je zauzet ili blokiran. Serija nije izmenjena."]);
+                }
+
+                try {
+                    $courtPrice = (! $record->is_gift && ($data['reprice'] ?? false))
+                        ? $pricing->calculateCourtPrice($court, $start, $end)
+                        : (float) $record->court_price;
+                    $pricing->hydrateEquipmentPricing(
+                        $record->equipmentItems()->lockForUpdate()->get(['equipment_id', 'quantity'])->toArray(),
+                        $court->sport_id,
+                        $start,
+                        $end,
+                        $record->id,
+                    );
+                } catch (QueryException $exception) {
+                    throw $exception;
+                } catch (RuntimeException $exception) {
+                    throw ValidationException::withMessages(['booking_time' => "Termin {$slot}: {$exception->getMessage()} Serija nije izmenjena."]);
+                }
+
+                $record->update([
+                    'court_id' => $court->id,
+                    'starts_at' => $start,
+                    'ends_at' => $end,
+                    'duration_minutes' => $duration,
+                    'court_price' => $courtPrice,
+                    'total_price' => $courtPrice + (float) $record->equipment_price,
+                ]);
+                $count++;
+            }
+
+            return $count;
+        }, attempts: 3);
     }
 
     public function cancelRemaining(Reservation $reservation): int

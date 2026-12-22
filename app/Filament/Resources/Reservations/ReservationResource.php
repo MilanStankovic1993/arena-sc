@@ -398,6 +398,7 @@ class ReservationResource extends Resource
                         $record->update(['status' => ReservationStatus::Cancelled, 'cancellation_reason' => 'Otkazano od administratora.']);
                         Notification::make()->title('Termin je otkazan.')->success()->send();
                     }),
+                EditReservationSeriesAction::make(),
                 Action::make('cancel_series')->label('Otkazi preostalu seriju')->icon(Heroicon::OutlinedXCircle)->color('danger')
                     ->visible(fn (Reservation $record) => filled($record->series_id) && static::canEdit($record))
                     ->requiresConfirmation()->modalHeading('Otkazati sve preostale termine ove serije?')
