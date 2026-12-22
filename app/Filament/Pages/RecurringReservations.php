@@ -5,6 +5,7 @@ namespace App\Filament\Pages;
 use App\Enums\ReservationStatus;
 use App\Enums\UserRole;
 use App\Filament\Resources\Reservations\EditReservationSeriesAction;
+use App\Filament\Resources\Reservations\EditReservationTimeAction;
 use App\Filament\Resources\Reservations\ReservationResource;
 use App\Models\Reservation;
 use App\Services\ReservationListService;
@@ -13,6 +14,7 @@ use Filament\Actions\Action;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\RepeatableEntry\TableColumn;
 use Filament\Infolists\Components\TextEntry;
+use Filament\Infolists\Components\ViewEntry;
 use Filament\Pages\Page;
 use Filament\Support\Enums\Width;
 use Filament\Support\Icons\Heroicon;
@@ -67,7 +69,11 @@ class RecurringReservations extends Page implements HasTable
     public function table(Table $table): Table
     {
         return $table
-            ->query(fn (): Builder => $this->seriesQuery())
+            ->query(fn (): Builder => Reservation::query()
+                ->whereNotNull('reservations.series_id')->with(['court', 'sport', 'user']))
+            ->modifyQueryUsing(fn (Builder $query, bool $isResolvingRecord): Builder => $isResolvingRecord
+                ? $query
+                : $this->seriesQuery($query))
             ->defaultSort('starts_at', 'asc')
             ->searchPlaceholder('Ime, telefon ili mejl')
             ->columns([
@@ -89,20 +95,48 @@ class RecurringReservations extends Page implements HasTable
                     ->modalWidth(Width::ThreeExtraLarge)
                     ->modalSubmitAction(false)
                     ->modalCancelActionLabel('Zatvori')
+                    ->registerModalActions([
+                        EditReservationTimeAction::make(futureOnly: true)
+                            ->modalDescription('Menjaš samo ovaj termin iz serije.')
+                            ->after(function (): void {
+                                $this->flushCachedTableRecords();
+                                $this->forceRender();
+                            })
+                            ->record(function (Action $action, array $arguments): ?Reservation {
+                                $series = $action->getParentAction()?->getRecord();
+                                $reservationId = $arguments['reservation'] ?? null;
+
+                                if (! $series instanceof Reservation || ! $series->series_id || ! is_int($reservationId)) {
+                                    return null;
+                                }
+
+                                return $this->upcomingOccurrences($series)->find($reservationId);
+                            }),
+                    ])
                     ->schema([
                         RepeatableEntry::make('occurrences')->hiddenLabel()
-                            ->state(fn (Reservation $record): array => Reservation::query()
-                                ->where('series_id', $record->series_id)
-                                ->where('status', ReservationStatus::Reserved->value)
-                                ->where('starts_at', '>', now())
+                            ->state(fn (Reservation $record): array => $this->upcomingOccurrences($record)
                                 ->with('court')->orderBy('starts_at')->orderBy('id')->get()
                                 ->map(fn (Reservation $occurrence): array => [
+                                    'reservation_id' => $occurrence->id,
                                     'date' => $occurrence->starts_at->format('d.m.Y.'),
                                     'time' => $occurrence->starts_at->format('H:i').' – '.$occurrence->ends_at->format('H:i'),
                                     'court' => $occurrence->court?->name,
                                 ])->all())
-                            ->table([TableColumn::make('Datum'), TableColumn::make('Vreme'), TableColumn::make('Teren')])
-                            ->schema([TextEntry::make('date')->label('Datum'), TextEntry::make('time')->label('Vreme'), TextEntry::make('court')->label('Teren')]),
+                            ->placeholder('Ova serija nema budućih rezervisanih termina.')
+                            ->table([
+                                TableColumn::make('Datum'),
+                                TableColumn::make('Vreme'),
+                                TableColumn::make('Teren'),
+                                TableColumn::make('Akcija')->hiddenHeaderLabel(),
+                            ])
+                            ->schema([
+                                TextEntry::make('date')->label('Datum'),
+                                TextEntry::make('time')->label('Vreme'),
+                                TextEntry::make('court')->label('Teren'),
+                                ViewEntry::make('reservation_id')->hiddenLabel()
+                                    ->view('filament.reservations.edit-occurrence-button'),
+                            ]),
                     ]),
                 EditReservationSeriesAction::make(wholeSeries: true)->button(),
             ])
@@ -110,7 +144,15 @@ class RecurringReservations extends Page implements HasTable
             ->emptyStateDescription('Serije sa budućim rezervisanim terminima prikazaće se ovde.');
     }
 
-    private function seriesQuery(): Builder
+    private function upcomingOccurrences(Reservation $series): Builder
+    {
+        return Reservation::query()
+            ->where('series_id', $series->series_id)
+            ->where('status', ReservationStatus::Reserved->value)
+            ->where('starts_at', '>', now());
+    }
+
+    private function seriesQuery(Builder $query): Builder
     {
         $upcoming = DB::table('reservations as occurrences')
             ->whereColumn('occurrences.series_id', 'reservations.series_id')
@@ -118,11 +160,9 @@ class RecurringReservations extends Page implements HasTable
             ->where('occurrences.status', ReservationStatus::Reserved->value)
             ->where('occurrences.starts_at', '>', now());
 
-        return Reservation::query()->select('reservations.*')
+        return $query->select('reservations.*')
             ->addSelect(['remaining_count' => (clone $upcoming)->selectRaw('count(*)')])
-            ->whereNotNull('reservations.series_id')
             ->where('reservations.id', (clone $upcoming)->select('occurrences.id')
-                ->orderBy('occurrences.starts_at')->orderBy('occurrences.id')->limit(1))
-            ->with(['court', 'sport', 'user']);
+                ->orderBy('occurrences.starts_at')->orderBy('occurrences.id')->limit(1));
     }
 }

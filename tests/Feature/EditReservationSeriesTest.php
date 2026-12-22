@@ -158,6 +158,66 @@ class EditReservationSeriesTest extends TestCase
         }
     }
 
+    public function test_series_preview_reschedules_only_the_chosen_occurrence_and_refreshes_the_list(): void
+    {
+        $first = $this->reservation(now()->addDay());
+        $second = $this->reservation(now()->addDays(3));
+        $third = $this->reservation(now()->addDays(5));
+        $cancelled = $this->reservation(now()->addDays(7), status: 'cancelled');
+        $otherSeries = $this->reservation(now()->addDays(6), inSeries: false);
+        $otherSeries->update(['series_id' => (string) Str::uuid()]);
+        PricingRule::query()->create([
+            'name' => 'Večernja cena', 'sport_id' => $this->court->sport_id, 'start_time' => '17:00',
+            'end_time' => '23:00', 'price_60' => 3000, 'price_90' => 4500, 'price_120' => 6000, 'is_active' => true,
+        ]);
+
+        $preview = TestAction::make('view_occurrences')->table($first);
+        $reschedule = 'editReservationTime';
+        $page = Livewire::test(RecurringReservations::class)
+            ->mountAction($preview)
+            ->assertActionMounted($preview);
+
+        foreach ([$cancelled, $otherSeries] as $unavailable) {
+            $page->call('mountAction', $reschedule, ['reservation' => $unavailable->id])
+                ->assertActionMounted($preview);
+        }
+
+        $page->call('mountAction', $reschedule, ['reservation' => $second->id])
+            ->assertActionMounted([$preview, $reschedule])
+            ->assertSchemaStateSet(['booking_date' => $second->starts_at->toDateString(), 'booking_time' => '18:00'])
+            ->fillForm(['booking_date' => $first->starts_at->toDateString()])
+            ->callMountedAction()
+            ->assertHasActionErrors(['booking_time']);
+        $this->assertSame('18:00', $second->fresh()->starts_at->format('H:i'));
+
+        $page->fillForm(['booking_date' => $second->starts_at->toDateString(), 'booking_time' => '20:00', 'duration_minutes' => 90])
+            ->callMountedAction()
+            ->assertHasNoActionErrors()
+            ->assertActionMounted($preview);
+
+        $changed = $second->fresh();
+        $this->assertSame($this->seriesId, $changed->series_id);
+        $this->assertSame('20:00', $changed->starts_at->format('H:i'));
+        $this->assertSame('21:30', $changed->ends_at->format('H:i'));
+        $this->assertSame('4500.00', $changed->total_price);
+
+        $page->call('mountAction', $reschedule, ['reservation' => $first->id])
+            ->assertActionMounted([$preview, $reschedule])
+            ->fillForm(['booking_date' => now()->addDays(8)->toDateString()])
+            ->callMountedAction()
+            ->assertHasNoActionErrors()
+            ->assertActionMounted($preview)
+            ->assertCanSeeTableRecords([$changed])
+            ->assertCanNotSeeTableRecords([$first]);
+
+        $this->assertSame(now()->addDays(8)->toDateString(), $first->fresh()->starts_at->toDateString());
+
+        foreach ([$third, $cancelled, $otherSeries] as $unmodified) {
+            $this->assertTrue($unmodified->starts_at->equalTo($unmodified->fresh()->starts_at));
+            $this->assertSame('2500.00', $unmodified->fresh()->total_price);
+        }
+    }
+
     private function reservation(CarbonInterface $date, bool $inSeries = true, string $status = 'reserved'): Reservation
     {
         $start = $date->hour === 0 ? $date->copy()->setTime(18, 0) : $date;
