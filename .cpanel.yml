@@ -1,0 +1,4 @@
+---
+deployment:
+  tasks:
+    - /bin/bash /home/scarenar/arena-sc/deploy/publish-admin-css.sh /home/scarenar/public_html

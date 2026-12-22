@@ -151,11 +151,16 @@ php artisan key:generate
 `APP_KEY` nikada ne generisi ponovo pri redovnom deploy-u. Rotacija kljuca prekida postojece
 sesije i moze uciniti ranije sifrovane podatke necitljivim.
 
+Za objavu kroz cPanel Git Version Control prvo povuci komit pomoću
+**Update from Remote**, zatim pokreni **Deploy HEAD Commit**. Konfiguracija
+u `.cpanel.yml` kopira CSS admin panela u `public_html` pri svakoj objavi.
+
 Ako postoji terminal / SSH:
 
 ```bash
 cd /home/scarenar/arena-sc
-git pull
+git pull --ff-only
+/bin/bash deploy/publish-admin-css.sh /home/scarenar/public_html
 composer install --no-dev --optimize-autoloader
 php artisan optimize:clear
 php artisan migrate --force
