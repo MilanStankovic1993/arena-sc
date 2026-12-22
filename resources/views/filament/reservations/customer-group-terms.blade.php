@@ -54,7 +54,10 @@
                     <td class="fi-ta-cell">
                         <div class="fi-ta-actions">
                             @foreach ($actions as $action)
-                                {{ $action->getClone()->record($record) }}
+                                @php($recordActionForRow = $action->getClone()->record($record))
+                                @if ($recordActionForRow->isVisible())
+                                    {{ $recordActionForRow }}
+                                @endif
                             @endforeach
                         </div>
                     </td>

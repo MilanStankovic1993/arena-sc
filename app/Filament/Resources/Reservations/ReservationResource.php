@@ -38,6 +38,7 @@ use Filament\Support\Enums\Width;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\Filter;
+use Filament\Tables\Filters\Indicator;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Grouping\Group;
 use Filament\Tables\Table;
@@ -296,6 +297,19 @@ class ReservationResource extends Resource
                         DatePicker::make('from')->label('Od'),
                         DatePicker::make('until')->label('Do'),
                     ])
+                    ->indicateUsing(function (array $data): array {
+                        $indicators = [];
+
+                        if ($data['from'] ?? null) {
+                            $indicators[] = Indicator::make('Od '.Carbon::parse($data['from'])->format('d.m.Y'))->removeField('from');
+                        }
+
+                        if ($data['until'] ?? null) {
+                            $indicators[] = Indicator::make('Do '.Carbon::parse($data['until'])->format('d.m.Y'))->removeField('until');
+                        }
+
+                        return $indicators;
+                    })
                     ->query(function ($query, array $data) {
                         return $query
                             ->when($data['from'] ?? null, fn ($builder, $date) => $builder->whereDate('starts_at', '>=', $date))

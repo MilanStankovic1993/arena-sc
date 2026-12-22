@@ -107,7 +107,9 @@ class ReservationListGroupingTest extends TestCase
         $opened = $page->instance()->getOpenGroupReservations($page->instance()->getTableRecords()->getCollection());
         $this->assertSame(27, $opened->total());
         $this->assertCount(25, $opened->items());
-        $page->assertCanSeeTableRecords($opened->items());
+        $page->assertCanSeeTableRecords($opened->items())
+            ->assertSee('Otkazi termin')
+            ->assertDontSee('Vrati rezervaciju');
         $this->assertEqualsCanonicalizing(
             $largeGroup->map(fn (Reservation $record): string => (string) $record->id)->all(),
             $page->instance()->getSelectableRecordKeysForGroups($groupId),
@@ -154,7 +156,9 @@ class ReservationListGroupingTest extends TestCase
         $this->assertSame($paid->id, $future->first()->id);
         $cancelled = Livewire::test(ManageReservations::class)->filterTable('status', 'cancelled')->instance()->getTableRecords();
         $this->assertSame($free->id, $cancelled->first()->id);
-        $period = Livewire::test(ManageReservations::class)->filterTable('period', ['from' => '2026-10-21', 'until' => '2026-10-21'])->instance()->getTableRecords();
+        $page = Livewire::test(ManageReservations::class)->filterTable('period', ['from' => '2026-10-21', 'until' => '2026-10-21']);
+        $page->assertSee('Od 21.10.2026')->assertSee('Do 21.10.2026');
+        $period = $page->instance()->getTableRecords();
         $this->assertCount(1, $period->items());
         $this->assertSame('Prosli Gost', $period->first()->guest_name);
     }
