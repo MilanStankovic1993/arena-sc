@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Enums\UserRole;
+use App\Filament\Pages\RecurringReservations;
 use App\Filament\Resources\Reservations\Pages\ManageReservations;
 use App\Filament\Widgets\CalendarReservationsWidget;
 use App\Models\Court;
@@ -126,6 +127,35 @@ class EditReservationSeriesTest extends TestCase
 
         $this->assertSame('18:00', $first->fresh()->starts_at->format('H:i'));
         $this->assertSame('18:00', $second->fresh()->starts_at->format('H:i'));
+    }
+
+    public function test_recurring_list_shows_the_next_occurrence_for_each_series_and_edits_its_future_dates(): void
+    {
+        $past = $this->reservation(now()->subDay());
+        $cancelled = $this->reservation(now()->addDay(), status: 'cancelled');
+        $next = $this->reservation(now()->addDays(3));
+        $later = $this->reservation(now()->addDays(7));
+        $standalone = $this->reservation(now()->addDays(2), inSeries: false);
+        $secondSeries = $this->reservation(now()->addDays(5), inSeries: false);
+        $secondSeries->update(['series_id' => (string) Str::uuid(), 'guest_name' => 'Drugi gost']);
+
+        $page = Livewire::test(RecurringReservations::class)
+            ->assertCanSeeTableRecords([$next, $secondSeries])
+            ->assertCanNotSeeTableRecords([$past, $cancelled, $later, $standalone])
+            ->assertCountTableRecords(2);
+
+        $page->searchTable('Drugi gost')->assertCanSeeTableRecords([$secondSeries])
+            ->assertCanNotSeeTableRecords([$next])->searchTable('');
+        $page->callAction(TestAction::make('edit_series')->table($next), data: ['booking_time' => '20:00'])
+            ->assertHasNoActionErrors();
+
+        foreach ([$next, $later] as $term) {
+            $this->assertSame('20:00', $term->fresh()->starts_at->format('H:i'));
+        }
+
+        foreach ([$past, $cancelled, $standalone, $secondSeries] as $term) {
+            $this->assertSame('18:00', $term->fresh()->starts_at->format('H:i'));
+        }
     }
 
     private function reservation(CarbonInterface $date, bool $inSeries = true, string $status = 'reserved'): Reservation

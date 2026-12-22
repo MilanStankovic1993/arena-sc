@@ -17,7 +17,7 @@ use Illuminate\Validation\ValidationException;
 
 class EditReservationSeriesAction
 {
-    public static function make(string $name = 'edit_series'): Action
+    public static function make(string $name = 'edit_series', bool $wholeSeries = false): Action
     {
         return Action::make($name)
             ->label('Izmeni seriju')
@@ -30,14 +30,17 @@ class EditReservationSeriesAction
                 && $record->status === ReservationStatus::Reserved
                 && $record->starts_at->isFuture())
             ->modalHeading('Izmeni ponavljajuće termine')
-            ->modalDescription('Promeni vreme, trajanje ili teren za buduće rezervisane termine ove serije. Datumi ostaju isti. Prazna polja zadržavaju postojeće vrednosti.')
+            ->modalDescription(($wholeSeries ? 'Izmene važe za sve buduće rezervisane termine serije. ' : '')
+                .'Promeni vreme, trajanje ili teren. Datumi ostaju isti. Prazna polja zadržavaju postojeće vrednosti.')
             ->modalWidth(Width::Large)
             ->modalSubmitActionLabel('Sačuvaj izmene serije')
             ->schema([
-                Select::make('scope')->label('Koje termine menjaš?')->options([
-                    'from_selected' => 'Ovaj i svi kasniji termini',
-                    'all_future' => 'Svi budući termini serije',
-                ])->default('from_selected')->required(),
+                ...($wholeSeries ? [] : [
+                    Select::make('scope')->label('Koje termine menjaš?')->options([
+                        'from_selected' => 'Ovaj i svi kasniji termini',
+                        'all_future' => 'Svi budući termini serije',
+                    ])->default('from_selected')->required(),
+                ]),
                 Select::make('booking_time')
                     ->label('Novo vreme početka')
                     ->options(fn (): array => collect(range(16, 46))->mapWithKeys(function (int $slot): array {
@@ -61,13 +64,17 @@ class EditReservationSeriesAction
                     ->default(false)
                     ->helperText('Uključi ako želiš da se cena svakog izmenjenog termina izračuna po cenovniku. Inače ostaje postojeća cena.'),
             ])
-            ->action(function (Reservation $record, array $data, $livewire): void {
+            ->action(function (Reservation $record, array $data, $livewire) use ($wholeSeries): void {
                 try {
-                    $count = app(AdminReservationService::class)->updateSeriesSchedule($record, $data);
+                    $count = app(AdminReservationService::class)->updateSeriesSchedule(
+                        $record,
+                        $wholeSeries ? [...$data, 'scope' => 'all_future'] : $data,
+                    );
                 } catch (ValidationException $exception) {
                     $path = $livewire->getSchema($livewire->getMountedActionSchemaName())->getStatePath();
                     $errors = [];
                     foreach ($exception->errors() as $field => $messages) {
+                        $field = $wholeSeries && $field === 'scope' ? 'booking_time' : $field;
                         $errors[$path.'.'.$field] = $messages;
                     }
 

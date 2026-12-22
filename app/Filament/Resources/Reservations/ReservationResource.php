@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Reservations;
 
 use App\Enums\ReservationStatus;
+use App\Filament\Pages\RecurringReservations;
 use App\Filament\Resources\Reservations\Pages\ManageReservations;
 use App\Models\Court;
 use App\Models\Reservation;
@@ -412,6 +413,7 @@ class ReservationResource extends Resource
                     ->modalDescription('Termin će biti oslobođen, a rezervacija sačuvana u obrisanim terminima za kasnije vraćanje. Šalje se mejl obaveštenje o brisanju.'),
             ])
             ->headerActions([
+                RecurringReservations::linkAction(),
                 Action::make('calendar_view')
                     ->label('Kalendar')
                     ->icon('heroicon-o-calendar')
