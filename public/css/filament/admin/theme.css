@@ -873,7 +873,6 @@
 }
 
 .reservation-customer-group-header,
-.reservation-select-page,
 .reservation-group-pagination {
     display: flex;
     align-items: center;

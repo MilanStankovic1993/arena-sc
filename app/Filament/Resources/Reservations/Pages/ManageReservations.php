@@ -60,23 +60,14 @@ class ManageReservations extends ManageRecords
         return $query->with(['sport', 'court'])->paginate($perPage, page: $page, total: $total);
     }
 
-    /** @return list<string> */
-    public function getSelectableRecordKeysForGroups(?int $groupId = null): array
+    public function getSelectedTableRecordsQuery(bool $shouldFetchSelectedRecords = true, ?int $chunkSize = null): Builder
     {
-        $groups = $this->getTableRecords()->getCollection();
-        if ($groupId !== null) {
-            $groups = $groups->whereStrict('id', $groupId);
+        if ($this->isTrackingDeselectedTableRecords) {
+            return $this->getFilteredTableQuery()->whereKey([]);
         }
 
-        return app(ReservationListService::class)->scopeToGroups(
-            $this->getFilteredTableQuery(), $groups->pluck('reservation_customer_group')->all(),
-        )
-            ->reorder()->toBase()->pluck('reservations.id')->map(fn ($id): string => (string) $id)->all();
-    }
-
-    public function getAllSelectableTableRecordsCount(): int
-    {
-        return $this->getFilteredTableQuery()->reorder()->toBase()->count();
+        return parent::getSelectedTableRecordsQuery($shouldFetchSelectedRecords, $chunkSize)
+            ->whereNull('reservations.deleted_at');
     }
 
     protected function getHeaderActions(): array

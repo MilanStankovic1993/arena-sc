@@ -269,6 +269,7 @@ class ReservationResource extends Resource
             ->collapsedGroupsByDefault()
             ->groupingSettingsHidden()
             ->selectGroupsOnly()
+            ->trackDeselectedRecords(false)
             ->content(fn (ManageReservations $livewire) => view('filament.reservations.customer-groups', ['page' => $livewire]))
             ->paginated([10, 25, 50])
             ->defaultPaginationPageOption(10)
@@ -470,7 +471,10 @@ class ReservationResource extends Resource
             ->toolbarActions([
                 BulkActionGroup::make([
                     DeleteBulkAction::make()->databaseTransaction()
-                        ->modalDescription('Izabrane rezervacije prelaze u obrisane termine i mogu da se vrate. Za svaku se šalje mejl obaveštenje o brisanju.'),
+                        ->visible(fn (ManageReservations $livewire): bool => ($livewire->getTableFilterState('record_state')['value'] ?? 'active') !== 'deleted')
+                        ->authorizeIndividualRecords(fn (Reservation $record): bool => static::canDelete($record))
+                        ->modalHeading(fn (ManageReservations $livewire): string => 'Brisanje rezervacija ('.$livewire->getSelectedTableRecordsQuery(shouldFetchSelectedRecords: false)->reorder()->count().')')
+                        ->modalDescription('Brišu se samo označeni termini. Sklanjaju se iz aktivne evidencije i mogu da se vrate iz obrisanih rezervacija.'),
                 ]),
             ]);
     }

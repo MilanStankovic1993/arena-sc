@@ -25,14 +25,16 @@
                 <tr class="fi-ta-row" wire:key="{{ $page->getId() }}.table.records.{{ $recordKey }}">
                     @if ($canSelect)
                         <td class="fi-ta-cell fi-ta-selection-cell">
-                            <input
-                                type="checkbox"
-                                class="fi-ta-record-checkbox fi-checkbox-input"
-                                aria-label="Izaberi rezervaciju {{ $recordKey }}"
-                                value="{{ $recordKey }}"
-                                x-on:click="toggleSelectedRecord(@js($recordKey))"
-                                x-bind:checked="isRecordSelected(@js($recordKey))"
-                            />
+                            @unless ($record->trashed())
+                                <input
+                                    type="checkbox"
+                                    class="fi-checkbox-input"
+                                    aria-label="Izaberi rezervaciju {{ $recordKey }}"
+                                    value="{{ $recordKey }}"
+                                    x-on:click="toggleSelectedRecord(@js($recordKey))"
+                                    x-bind:checked="isRecordSelected(@js($recordKey))"
+                                />
+                            @endunless
                         </td>
                     @endif
                     @foreach ($columns as $column)

@@ -7,23 +7,6 @@
 @endphp
 
 <div class="reservation-customer-groups">
-    @if ($canSelect)
-        <label class="reservation-select-page">
-            <input
-                type="checkbox"
-                class="fi-checkbox-input"
-                aria-label="Izaberi ili poništi izbor na ovoj strani"
-                x-on:click="
-                    const keys = await $wire.getSelectableRecordKeysForGroups()
-                    toggleSelectRecords(keys)
-                    $el.checked = keys.length > 0 && areRecordsSelected(keys)
-                "
-                x-bind:checked="getSelectedRecordsCount() > 0 && $el.checked"
-            />
-            Izaberi rezervacije na ovoj strani
-        </label>
-    @endif
-
     @foreach ($groups as $group)
         @php
             $groupId = $group->id;
@@ -33,20 +16,6 @@
 
         <section class="fi-ta-group-header-row reservation-customer-group" wire:key="reservation-group-{{ $groupId }}">
             <div class="fi-ta-group-header reservation-customer-group-header">
-                @if ($canSelect)
-                    <input
-                        type="checkbox"
-                        class="fi-checkbox-input"
-                        aria-label="Izaberi rezervacije grupe {{ $title }}"
-                        x-on:click="
-                            const keys = await $wire.getSelectableRecordKeysForGroups(@js($groupId))
-                            toggleSelectRecords(keys)
-                            $el.checked = keys.length > 0 && areRecordsSelected(keys)
-                        "
-                        x-bind:checked="getSelectedRecordsCount() > 0 && $el.checked"
-                    />
-                @endif
-
                 <button
                     type="button"
                     class="reservation-customer-group-toggle"

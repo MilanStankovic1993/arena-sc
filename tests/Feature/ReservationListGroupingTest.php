@@ -110,10 +110,8 @@ class ReservationListGroupingTest extends TestCase
         $page->assertCanSeeTableRecords($opened->items())
             ->assertSee('Otkazi termin')
             ->assertDontSee('Vrati rezervaciju');
-        $this->assertEqualsCanonicalizing(
-            $largeGroup->map(fn (Reservation $record): string => (string) $record->id)->all(),
-            $page->instance()->getSelectableRecordKeysForGroups($groupId),
-        );
+        $page->assertDontSee('Izaberi rezervacije grupe')
+            ->assertDontSee('Izaberi ili poništi izbor na ovoj strani');
 
         $page->call('changeReservationGroupPage', 2);
         $last = $page->instance()->getOpenGroupReservations($page->instance()->getTableRecords()->getCollection());
@@ -138,7 +136,8 @@ class ReservationListGroupingTest extends TestCase
         $page->call('toggleReservationGroup', $second->id)
             ->assertCanSeeTableRecords([$second])
             ->assertCanNotSeeTableRecords([$first]);
-        $this->assertSame([(string) $second->id], $page->instance()->getSelectableRecordKeysForGroups($second->id));
+        $page->assertSee('Izaberi rezervaciju '.$second->id)
+            ->assertDontSee('Izaberi rezervaciju '.$first->id);
     }
 
     public function test_phone_email_and_filters_work_with_grouping_and_keep_free_cancelled_records_available(): void

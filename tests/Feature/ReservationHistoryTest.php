@@ -164,11 +164,32 @@ class ReservationHistoryTest extends TestCase
     {
         $one = $this->booking();
         $two = $this->booking(['booking_date' => '2026-10-30']);
+        $unselected = $this->booking(['booking_date' => '2026-10-31']);
+        $otherGuest = $this->booking(['booking_date' => '2026-11-01', 'guest_name' => 'Drugi gost']);
+        $bulkDelete = TestAction::make('delete')->table()->bulk();
+
         Livewire::test(ManageReservations::class)->callAction(TestAction::make('delete')->table($one))->assertHasNoActionErrors();
-        Livewire::test(ManageReservations::class)->selectTableRecords([$two])->callAction(TestAction::make('delete')->table()->bulk())->assertHasNoActionErrors();
+        $page = Livewire::test(ManageReservations::class)->selectTableRecords([$two])
+            ->mountAction($bulkDelete)->assertActionMounted($bulkDelete);
+        $this->assertSame('Brisanje rezervacija (1)', $page->instance()->getMountedAction()->getModalHeading());
+        $page->callMountedAction()->assertHasNoActionErrors();
+
         $this->assertSoftDeleted($one);
         $this->assertSoftDeleted($two);
+        $this->assertNotSoftDeleted($unselected);
+        $this->assertNotSoftDeleted($otherGuest);
         $this->assertSame(2, ReservationAudit::where('event', 'deleted')->count());
+    }
+
+    public function test_bulk_delete_does_not_use_an_inverse_selection(): void
+    {
+        $record = $this->booking();
+        $page = Livewire::test(ManageReservations::class)
+            ->set('isTrackingDeselectedTableRecords', true);
+
+        $this->assertSame(0, $page->instance()->getSelectedTableRecordsQuery()->count());
+        $page->callAction(TestAction::make('delete')->table()->bulk())->assertHasNoActionErrors();
+        $this->assertNotSoftDeleted($record);
     }
 
     public function test_rollback_does_not_delete_log_or_send_deletion_mail(): void
