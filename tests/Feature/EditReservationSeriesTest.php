@@ -218,6 +218,65 @@ class EditReservationSeriesTest extends TestCase
         }
     }
 
+    public function test_series_preview_deletes_only_the_confirmed_occurrence(): void
+    {
+        $first = $this->reservation(now()->addDay());
+        $selected = $this->reservation(now()->addDays(2));
+        $last = $this->reservation(now()->addDays(3));
+        $past = $this->reservation(now()->subDay());
+        $cancelled = $this->reservation(now()->addDays(4), status: 'cancelled');
+        $other = $this->reservation(now()->addDays(5), inSeries: false);
+        $other->update(['series_id' => (string) Str::uuid()]);
+
+        $preview = TestAction::make('view_occurrences')->table($first);
+        $delete = 'deleteOccurrence';
+        $page = Livewire::test(RecurringReservations::class)->mountAction($preview)
+            ->assertActionMounted($preview);
+
+        foreach ([$other, $past, $cancelled] as $unavailable) {
+            $page->call('mountAction', $delete, ['reservation' => $unavailable->id])
+                ->assertActionMounted($preview);
+            $this->assertNotSoftDeleted($unavailable);
+        }
+
+        $page->call('mountAction', $delete, ['reservation' => $selected->id])
+            ->assertActionMounted([$preview, $delete]);
+        $this->assertStringContainsString($selected->starts_at->format('d.m.Y. H:i'), $page->instance()->getMountedAction()->getModalDescription());
+        $this->assertNotSoftDeleted($selected);
+
+        $page->callMountedAction()->assertHasNoActionErrors()
+            ->assertActionMounted($preview)
+            ->assertDontSee($selected->starts_at->format('d.m.Y.'));
+
+        $this->assertSoftDeleted($selected);
+        $this->assertSame('deleted', $selected->audits()->first()->event);
+        $this->assertNotSoftDeleted($first);
+        $this->assertNotSoftDeleted($last);
+    }
+
+    public function test_series_preview_refreshes_after_deleting_the_first_and_last_occurrences(): void
+    {
+        $first = $this->reservation(now()->addDay());
+        $last = $this->reservation(now()->addDays(2));
+        $preview = TestAction::make('view_occurrences')->table($first);
+        $nextPreview = TestAction::make('view_occurrences')->table($last);
+
+        $page = Livewire::test(RecurringReservations::class)->mountAction($preview)
+            ->call('mountAction', 'deleteOccurrence', ['reservation' => $first->id])
+            ->callMountedAction()->assertHasNoActionErrors()
+            ->assertActionMounted($nextPreview)
+            ->assertCanSeeTableRecords([$last])
+            ->assertCanNotSeeTableRecords([$first]);
+        $this->assertSoftDeleted($first);
+        $this->assertNotSoftDeleted($last);
+
+        $page->call('mountAction', 'deleteOccurrence', ['reservation' => $last->id])
+            ->callMountedAction()->assertHasNoActionErrors()
+            ->assertActionNotMounted($nextPreview)
+            ->assertCountTableRecords(0);
+        $this->assertSoftDeleted($last);
+    }
+
     private function reservation(CarbonInterface $date, bool $inSeries = true, string $status = 'reserved'): Reservation
     {
         $start = $date->hour === 0 ? $date->copy()->setTime(18, 0) : $date;

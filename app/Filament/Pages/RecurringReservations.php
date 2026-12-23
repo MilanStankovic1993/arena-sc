@@ -15,6 +15,7 @@ use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\RepeatableEntry\TableColumn;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Infolists\Components\ViewEntry;
+use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Support\Enums\Width;
 use Filament\Support\Icons\Heroicon;
@@ -102,23 +103,15 @@ class RecurringReservations extends Page implements HasTable
                                 $this->flushCachedTableRecords();
                                 $this->forceRender();
                             })
-                            ->record(function (Action $action, array $arguments): ?Reservation {
-                                $series = $action->getParentAction()?->getRecord();
-                                $reservationId = $arguments['reservation'] ?? null;
-
-                                if (! $series instanceof Reservation || ! $series->series_id || ! is_int($reservationId)) {
-                                    return null;
-                                }
-
-                                return $this->upcomingOccurrences($series)->find($reservationId);
-                            }),
+                            ->record($this->resolveUpcomingOccurrence(...)),
+                        $this->deleteOccurrenceAction(),
                     ])
                     ->schema([
                         RepeatableEntry::make('occurrences')->hiddenLabel()
                             ->state(fn (Reservation $record): array => $this->upcomingOccurrences($record)
                                 ->with('court')->orderBy('starts_at')->orderBy('id')->get()
                                 ->map(fn (Reservation $occurrence): array => [
-                                    'reservation_id' => $occurrence->id,
+                                    'actions' => ['reservation_id' => $occurrence->id, 'can_delete' => ReservationResource::canDelete($occurrence)],
                                     'date' => $occurrence->starts_at->format('d.m.Y.'),
                                     'time' => $occurrence->starts_at->format('H:i').' – '.$occurrence->ends_at->format('H:i'),
                                     'court' => $occurrence->court?->name,
@@ -134,14 +127,70 @@ class RecurringReservations extends Page implements HasTable
                                 TextEntry::make('date')->label('Datum'),
                                 TextEntry::make('time')->label('Vreme'),
                                 TextEntry::make('court')->label('Teren'),
-                                ViewEntry::make('reservation_id')->hiddenLabel()
-                                    ->view('filament.reservations.edit-occurrence-button'),
+                                ViewEntry::make('actions')->hiddenLabel()
+                                    ->view('filament.reservations.occurrence-actions'),
                             ]),
                     ]),
                 EditReservationSeriesAction::make(wholeSeries: true)->button(),
             ])
             ->emptyStateHeading('Nema budućih ponavljajućih rezervacija')
             ->emptyStateDescription('Serije sa budućim rezervisanim terminima prikazaće se ovde.');
+    }
+
+    private function deleteOccurrenceAction(): Action
+    {
+        return Action::make('deleteOccurrence')
+            ->label('Obriši termin')
+            ->icon(Heroicon::OutlinedTrash)
+            ->color('danger')
+            ->record($this->resolveUpcomingOccurrence(...))
+            ->disabled(fn (?Reservation $record): bool => ! $record || ! ReservationResource::canDelete($record))
+            ->requiresConfirmation()
+            ->modalHeading('Obrisati ovaj termin?')
+            ->modalDescription(fn (Reservation $record): string => $record->starts_at->format('d.m.Y. H:i')
+                .' – '.$record->ends_at->format('H:i').' · '.$record->court?->name
+                .'. Termin se sklanja iz aktivne evidencije i može da se vrati iz obrisanih rezervacija.')
+            ->modalSubmitActionLabel('Obriši termin')
+            ->modalCancelActionLabel('Odustani')
+            ->action(function (Action $action, Reservation $record): void {
+                $deleted = DB::transaction(function () use ($record): bool {
+                    $current = $this->upcomingOccurrences($record)->lockForUpdate()->find($record->getKey());
+
+                    return $current && ReservationResource::canDelete($current) && $current->delete();
+                }, attempts: 3);
+
+                if (! $deleted) {
+                    Notification::make()->title('Termin više nije dostupan za brisanje.')->warning()->send();
+
+                    return;
+                }
+
+                $this->flushCachedTableRecords();
+                $this->forceRender();
+
+                // The oldest occurrence is also the key of the series row.
+                if ($action->getParentAction()?->getRecord()?->getKey() === $record->getKey()) {
+                    $next = $this->upcomingOccurrences($record)->orderBy('starts_at')->orderBy('id')->first();
+                    if ($next) {
+                        $this->replaceMountedAction('view_occurrences', context: ['table' => true, 'recordKey' => $next->getKey()]);
+                    } else {
+                        $action->cancelParentActions();
+                    }
+                }
+
+                Notification::make()->title('Termin je premešten u obrisane rezervacije.')->success()->send();
+            });
+    }
+
+    private function resolveUpcomingOccurrence(Action $action, array $arguments): ?Reservation
+    {
+        $series = $action->getParentAction()?->getRecord();
+        $reservationId = $arguments['reservation'] ?? null;
+        if (! $series instanceof Reservation || ! $series->series_id || ! is_int($reservationId)) {
+            return null;
+        }
+
+        return $this->upcomingOccurrences($series)->find($reservationId);
     }
 
     private function upcomingOccurrences(Reservation $series): Builder
